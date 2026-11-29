@@ -413,3 +413,9 @@ Também: ao abrir o jogo por `windowTitle`, janelas com esse título que já exi
 
 Um navegador usa vários processos e passa fácil de 1 GB. Com o teto de RAM do job o Chrome inicia mas nunca mostra a janela ("A janela do jogo não apareceu a tempo").
 Para Chrome/Edge/Brave/Chromium/Vivaldi o teto de RAM do job é desligado automaticamente (os núcleos continuam limitados). Se a janela não aparecer, o erro agora lista o estado do processo e os títulos das janelas visíveis.
+
+### Navegador como jogo: só vale a janela do próprio job
+
+Para Chrome/Edge/Brave/Chromium/Vivaldi o servidor só aceita janela cujo processo está DENTRO do job do jogo. Antes, `windowTitle: "Devast"` podia casar com o seu navegador pessoal
+(uma aba chamada Devast) e o servidor passava a transmitir e controlar o navegador errado, fora de qualquer limite de núcleos/RAM.
+Também para navegadores o job não usa as restrições de interface (área de trabalho etc.), porque o sandbox do Chrome precisa delas e travava ao abrir (código 0x80000003).

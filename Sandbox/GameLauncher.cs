@@ -81,14 +81,18 @@ public static class GameLauncher
             // Um navegador usa vários processos (GPU, rede, abas) e passa fácil de 1 GB: com o teto do job o Chrome abre e nunca mostra a janela.
             limits = limits with { MemoryMb = 0 };
         }
-        var job = new JobObject(limits);
+        bool browser = IsChromium(exe);
+        var job = new JobObject(limits, uiRestrictions: !browser);
+        // Navegador: só vale janela de processo DENTRO do job. Sem isso o título "Devast" casava com o Edge/Chrome pessoal do usuário
+        // (uma aba chamada Devast) e o servidor passava a transmitir, controlar e "isolar" o navegador errado.
+        Func<IntPtr, bool>? accept = browser ? (h => job.Contains(Native.GetOwnerPid(h))) : null;
         Process? process = null;
         try
         {
             process = Process.Start(psi) ?? throw new InvalidOperationException("Falha ao iniciar o jogo.");
             job.Assign(process); // TODO: iniciar suspenso para não haver janela de tempo antes do job.
 
-            var (hwnd, title) = await WaitForWindowAsync(process, profile, TimeSpan.FromSeconds(45), ct, stale);
+            var (hwnd, title) = await WaitForWindowAsync(process, profile, TimeSpan.FromSeconds(45), ct, stale, accept);
             return new LaunchedGame(process, job, hwnd, title, limits);
         }
         catch
@@ -127,15 +131,17 @@ public static class GameLauncher
         return result;
     }
 
+    private static string CrashHint(int code) => code == unchecked((int)0x80000003) ? ", travou ao abrir" : "";
+
     /// <summary>Espera até 3 s e devolve a janela que ficou: se a achada sumiu, procura a nova com o mesmo trecho de título.</summary>
-    internal static async Task<(IntPtr, string)> SettleWindowAsync(IntPtr hwnd, string title, string fragment, ISet<IntPtr>? stale, CancellationToken ct)
+    internal static async Task<(IntPtr, string)> SettleWindowAsync(IntPtr hwnd, string title, string fragment, ISet<IntPtr>? stale, CancellationToken ct, Func<IntPtr, bool>? accept = null)
     {
         for (int i = 0; i < 12; i++)
         {
             await Task.Delay(250, ct);
             if (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd))
             {
-                var next = Native.FindWindowContaining(fragment, stale);
+                var next = Native.FindWindowContaining(fragment, stale, accept);
                 if (next != IntPtr.Zero)
                 {
                     hwnd = next;
@@ -154,7 +160,7 @@ public static class GameLauncher
     }
 
     private static async Task<(IntPtr, string)> WaitForWindowAsync(
-        Process process, GameProfile profile, TimeSpan timeout, CancellationToken ct, ISet<IntPtr>? stale = null)
+        Process process, GameProfile profile, TimeSpan timeout, CancellationToken ct, ISet<IntPtr>? stale = null, Func<IntPtr, bool>? accept = null)
     {
         bool byTitle = !string.IsNullOrWhiteSpace(profile.WindowTitle);
         var deadline = DateTime.UtcNow + timeout;
@@ -166,7 +172,7 @@ public static class GameLauncher
             IntPtr hwnd;
             if (byTitle)
             {
-                hwnd = Native.FindWindowContaining(profile.WindowTitle!, stale);
+                hwnd = Native.FindWindowContaining(profile.WindowTitle!, stale, accept);
             }
             else
             {
@@ -183,7 +189,7 @@ public static class GameLauncher
                 {
                     // Navegadores criam a janela e a recriam logo depois (o título provisório é o endereço, ex. "devast.io_/").
                     // Esperar a janela se firmar evita ligar captura, teclas e mouse numa janela que some 1 s depois.
-                    if (byTitle) (hwnd, title) = await SettleWindowAsync(hwnd, title, profile.WindowTitle!, stale, ct);
+                    if (byTitle) (hwnd, title) = await SettleWindowAsync(hwnd, title, profile.WindowTitle!, stale, ct, accept);
                     return (hwnd, title);
                 }
             }
@@ -192,7 +198,12 @@ public static class GameLauncher
         }
 
         string state;
-        try { state = process.HasExited ? $"o processo iniciado já saiu (código {process.ExitCode})" : "o processo iniciado ainda está vivo"; }
+        try
+        {
+            state = process.HasExited
+                ? $"o processo iniciado já saiu (código 0x{process.ExitCode:X8}{CrashHint(process.ExitCode)})"
+                : "o processo iniciado ainda está vivo";
+        }
         catch { state = "estado do processo desconhecido"; }
         var titles = new List<string>();
         Native.EnumWindows((h, _) =>

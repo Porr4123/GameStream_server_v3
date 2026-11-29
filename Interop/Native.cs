@@ -178,14 +178,14 @@ internal static class Native
     }
 
     /// <summary>Primeira janela visível cujo título contém o texto (ignorando as de <paramref name="exclude"/>).</summary>
-    public static IntPtr FindWindowContaining(string text, ISet<IntPtr>? exclude = null)
+    public static IntPtr FindWindowContaining(string text, ISet<IntPtr>? exclude = null, Func<IntPtr, bool>? accept = null)
     {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, _) =>
         {
             if (!IsWindowVisible(h) || (exclude?.Contains(h) ?? false)) return true;
             var title = GetTitle(h);
-            if (title.Length > 0 && title.Contains(text, StringComparison.OrdinalIgnoreCase))
+            if (title.Length > 0 && title.Contains(text, StringComparison.OrdinalIgnoreCase) && (accept?.Invoke(h) ?? true))
             {
                 found = h;
                 return false;

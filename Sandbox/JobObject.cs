@@ -15,7 +15,7 @@ internal sealed class JobObject : IDisposable
 {
     private IntPtr _handle;
 
-    public JobObject(ResourceLimits limits)
+    public JobObject(ResourceLimits limits, bool uiRestrictions = true)
     {
         _handle = CreateJobObject(IntPtr.Zero, null);
         if (_handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -33,6 +33,8 @@ internal sealed class JobObject : IDisposable
             ext.JobMemoryLimit = (UIntPtr)((ulong)limits.MemoryMb * 1024UL * 1024UL);
         SetInfo(JobObjectExtendedLimitInformation, ext);
 
+        // Navegadores (Chrome/Edge) criam áreas de trabalho alternativas para o sandbox deles: com UILIMIT_DESKTOP o Chrome trava ao abrir.
+        if (uiRestrictions)
         SetInfo(JobObjectBasicUIRestrictions, new JOBOBJECT_BASIC_UI_RESTRICTIONS
         {
             UIRestrictionsClass = UILIMIT_DESKTOP | UILIMIT_DISPLAYSETTINGS | UILIMIT_EXITWINDOWS |
@@ -40,6 +42,18 @@ internal sealed class JobObject : IDisposable
                                   UILIMIT_WRITECLIPBOARD
         });
     }
+
+    /// <summary>O processo <paramref name="pid"/> está dentro deste job?</summary>
+    public bool Contains(uint pid)
+    {
+        IntPtr h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == IntPtr.Zero) return false;
+        try { return IsProcessInJob(h, _handle, out bool inJob) && inJob; }
+        finally { CloseHandle(h); }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
 
     public void Assign(Process process)
     {
