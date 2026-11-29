@@ -127,6 +127,32 @@ public static class GameLauncher
         return result;
     }
 
+    /// <summary>Espera até 3 s e devolve a janela que ficou: se a achada sumiu, procura a nova com o mesmo trecho de título.</summary>
+    internal static async Task<(IntPtr, string)> SettleWindowAsync(IntPtr hwnd, string title, string fragment, ISet<IntPtr>? stale, CancellationToken ct)
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            await Task.Delay(250, ct);
+            if (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd))
+            {
+                var next = Native.FindWindowContaining(fragment, stale);
+                if (next != IntPtr.Zero)
+                {
+                    hwnd = next;
+                    title = Native.GetTitle(next);
+                    i = 0; // recomeça a contagem com a janela nova
+                }
+            }
+            else
+            {
+                // mesma janela: acompanha o título (o definitivo substitui o provisório)
+                var t = Native.GetTitle(hwnd);
+                if (t.Length > 0) title = t;
+            }
+        }
+        return (hwnd, title);
+    }
+
     private static async Task<(IntPtr, string)> WaitForWindowAsync(
         Process process, GameProfile profile, TimeSpan timeout, CancellationToken ct, ISet<IntPtr>? stale = null)
     {
@@ -153,7 +179,13 @@ public static class GameLauncher
             if (hwnd != IntPtr.Zero)
             {
                 var title = Native.GetTitle(hwnd);
-                if (title.Length > 0) return (hwnd, title);
+                if (title.Length > 0)
+                {
+                    // Navegadores criam a janela e a recriam logo depois (o título provisório é o endereço, ex. "devast.io_/").
+                    // Esperar a janela se firmar evita ligar captura, teclas e mouse numa janela que some 1 s depois.
+                    if (byTitle) (hwnd, title) = await SettleWindowAsync(hwnd, title, profile.WindowTitle!, stale, ct);
+                    return (hwnd, title);
+                }
             }
 
             await Task.Delay(250, ct);
