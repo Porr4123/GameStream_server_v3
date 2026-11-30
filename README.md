@@ -419,3 +419,27 @@ Para Chrome/Edge/Brave/Chromium/Vivaldi o teto de RAM do job é desligado automa
 Para Chrome/Edge/Brave/Chromium/Vivaldi o servidor só aceita janela cujo processo está DENTRO do job do jogo. Antes, `windowTitle: "Devast"` podia casar com o seu navegador pessoal
 (uma aba chamada Devast) e o servidor passava a transmitir e controlar o navegador errado, fora de qualquer limite de núcleos/RAM.
 Também para navegadores o job não usa as restrições de interface (área de trabalho etc.), porque o sandbox do Chrome precisa delas e travava ao abrir (código 0x80000003).
+
+## Modo web: Chrome sem janela (`engine: "web"`)
+
+Para jogos HTML (ex.: devast.io). O servidor abre a página num Chrome/Edge **headless** (nenhuma janela aparece no PC) e o controla pelo DevTools Protocol:
+
+- imagem: `Page.startScreencast` (JPEG) → ffmpeg decodifica → mesmo codificador H.264 de sempre (o cliente não muda);
+- teclas: `Input.dispatchKeyEvent`, só a lista segura (letras, números, setas, CTRL, SHIFT, ESC; CTRL+ESC bloqueado);
+- mouse: `Input.dispatchMouseEvent`, esquerdo/direito/movimento, com caixas de exclusão e faixa preta descartada;
+- nada vai ao Windows: sem foco, sem SendInput, sem janela para o jogo "vazar".
+
+`game.json`:
+
+```json
+{
+  "engine": "web",
+  "url": "https://devast.io",
+  "viewportWidth": 1280,
+  "viewportHeight": 720,
+  "webJpegQuality": 80,
+  "audioCaptureDevice": "S/PDIF"
+}
+```
+
+Não precisa de `exe` (o Chrome/Edge é procurado nos caminhos padrão; `exe` pode apontar outro). Perfil do navegador em `dados\navegador` (logins ficam ali). O som usa o mesmo fluxo de dispositivo/modo exclusivo dos outros jogos. Se a imagem vier pesada, baixe `webJpegQuality` ou `viewportWidth/Height`.

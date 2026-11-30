@@ -55,7 +55,7 @@ internal sealed class Win32Messenger : IWindowMessenger
 ///  - a janela que recebe a mensagem precisa ser do mesmo processo do jogo; senão a mensagem é recusada;
 ///  - soltar é sempre permitido e <see cref="ReleaseAll"/> solta tudo no fim da sessão (nenhum botão fica preso).
 /// </summary>
-public sealed class MouseInjector
+public sealed class MouseInjector : IMouseHandler
 {
     private const int MoveIntervalMs = 8;     // no máximo ~120 movimentos por segundo
     private const int ClickHoldMs = 40;       // tempo entre apertar e soltar num clique

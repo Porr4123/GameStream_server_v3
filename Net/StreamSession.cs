@@ -7,6 +7,7 @@ using GameStream.Server.Audio;
 using GameStream.Server.Config;
 using GameStream.Server.Diagnostics;
 using GameStream.Server.Input;
+using GameStream.Server.Web;
 using GameStream.Server.Interop;
 using GameStream.Server.Sandbox;
 using GameStream.Server.Streaming;
@@ -39,7 +40,9 @@ public sealed class StreamSession
     private readonly ClientDisplay _display;
 
     private volatile InputInjector? _input;
-    private volatile MouseInjector? _mouse;
+    private volatile IMouseHandler? _mouse;
+    private volatile WebKeys? _webKeys;
+    private GameStream.Server.Web.WebGameHost? _webHost;
     private int _canvasW, _canvasH;
     private long _mouseLogged, _mouseRecv;
     private LaunchedGame? _game;
@@ -275,6 +278,7 @@ public sealed class StreamSession
             // a sessão para sempre e o servidor ficava "ocupado" para os próximos clientes.
             Interlocked.Exchange(ref _muter, null)?.Dispose(); // devolve o som do jogo ANTES de fechá-lo
             Interlocked.Exchange(ref _game, null)?.Dispose();
+            Interlocked.Exchange(ref _webHost, null)?.Dispose();
             if (_audioStreamer is { } audio)
             {
                 _audioFramesFinal = audio.Frames;
@@ -518,38 +522,14 @@ public sealed class StreamSession
                 _profile.WindowTitle ?? "");
             var launchWatch = Stopwatch.StartNew();
 
-            // Jogos ignoram a escolha de dispositivo por aplicativo e tocam no padrão do Windows: troca o padrão ANTES de abrir o jogo.
-            if (_audioEnabled && _profile.RouteGameAudio && !string.IsNullOrWhiteSpace(_profile.AudioCaptureDevice))
-            {
-                try
-                {
-                    _defaultDevice = DefaultRenderDevice.Apply(_profile.AudioCaptureDevice);
-                    _log.LogInformation("Som: o dispositivo de saída padrão do Windows agora é \"{Dev}\" (era \"{Prev}\"); volta ao normal quando a sessão acabar. " +
-                                        "Se o servidor fechar de repente, escolha o dispositivo de volta em Som > Reprodução.", _defaultDevice.DeviceName, _defaultDevice.PreviousName);
-                }
-                catch (Exception ex)
-                {
-                    _log.LogWarning("Som: não consegui trocar o dispositivo padrão ({Msg}). O jogo tocará no dispositivo atual.", ex.Message);
-                }
-            }
+            bool? prepared = await PrepareAudioAsync(composer, ct);
+            if (prepared is null) return;
+            bool exclusive = prepared.Value;
 
-            // Modo exclusivo: só o dispositivo escolhido fica ativo até o jogo provar que toca nele.
-            bool exclusive = _audioEnabled && _profile.ExclusiveAudio && !string.IsNullOrWhiteSpace(_profile.AudioCaptureDevice);
-            if (exclusive)
+            if (_profile.IsWeb)
             {
-                try
-                {
-                    _exclusive = ExclusiveDevices.Hide(_profile.AudioCaptureDevice);
-                    _log.LogInformation("Som exclusivo: dispositivos desativados até o jogo tocar: {Names}. Aguardando 3 s antes de abrir o jogo.",
-                        string.Join(", ", _exclusive.HiddenNames.Select(n => $"\"{n}\"")));
-                    composer.ShowStatus("Preparando o som...");
-                    await Task.Delay(3000, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    await FailAudioAsync($"Não foi possível preparar o som do jogo: {ex.Message}", composer, null);
-                    return;
-                }
+                await RunWebGameAsync(composer, probe, limits, exclusive, launchWatch, ct);
+                return;
             }
 
             var game = await GameLauncher.LaunchAsync(_profile, limits, ct);
@@ -570,7 +550,7 @@ public sealed class StreamSession
                     }
                 }
             }
-            if (exclusive) _ = WatchGameAudioAsync(game, composer, ct);
+            if (exclusive) _ = WatchGameAudioAsync(() => Native.IsWindow(game.WindowHandle), game, composer, ct);
             _log.LogInformation("A janela do jogo apareceu após {Ms} ms: {Desc}", launchWatch.ElapsedMilliseconds,
                 GameProbe.Describe(game));
 
@@ -652,9 +632,104 @@ public sealed class StreamSession
         {
             _input?.ReleaseAll();
             _input = null;
+            _webKeys?.ReleaseAll();
+            _webKeys = null;
             _mouse?.ReleaseAll();
             _mouse = null;
+            Interlocked.Exchange(ref _webHost, null)?.Dispose();
             RestoreAudioDevices();
+        }
+    }
+
+    /// <summary>Troca o dispositivo padrão e (se configurado) deixa só o dispositivo escolhido ativo. null = falhou (sessão já avisou o cliente); senão, se o modo exclusivo está valendo.</summary>
+    private async Task<bool?> PrepareAudioAsync(FrameComposer composer, CancellationToken ct)
+    {
+            // Jogos ignoram a escolha de dispositivo por aplicativo e tocam no padrão do Windows: troca o padrão ANTES de abrir o jogo.
+            if (_audioEnabled && _profile.RouteGameAudio && !string.IsNullOrWhiteSpace(_profile.AudioCaptureDevice))
+            {
+                try
+                {
+                    _defaultDevice = DefaultRenderDevice.Apply(_profile.AudioCaptureDevice);
+                    _log.LogInformation("Som: o dispositivo de saída padrão do Windows agora é \"{Dev}\" (era \"{Prev}\"); volta ao normal quando a sessão acabar. " +
+                                        "Se o servidor fechar de repente, escolha o dispositivo de volta em Som > Reprodução.", _defaultDevice.DeviceName, _defaultDevice.PreviousName);
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning("Som: não consegui trocar o dispositivo padrão ({Msg}). O jogo tocará no dispositivo atual.", ex.Message);
+                }
+            }
+
+            // Modo exclusivo: só o dispositivo escolhido fica ativo até o jogo provar que toca nele.
+            bool exclusive = _audioEnabled && _profile.ExclusiveAudio && !string.IsNullOrWhiteSpace(_profile.AudioCaptureDevice);
+            if (exclusive)
+            {
+                try
+                {
+                    _exclusive = ExclusiveDevices.Hide(_profile.AudioCaptureDevice);
+                    _log.LogInformation("Som exclusivo: dispositivos desativados até o jogo tocar: {Names}. Aguardando 3 s antes de abrir o jogo.",
+                        string.Join(", ", _exclusive.HiddenNames.Select(n => $"\"{n}\"")));
+                    composer.ShowStatus("Preparando o som...");
+                    await Task.Delay(3000, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    await FailAudioAsync($"Não foi possível preparar o som do jogo: {ex.Message}", composer, null);
+                    return null;
+                }
+            }
+        return exclusive;
+    }
+
+    /// <summary>Modo web: abre a página num navegador sem janela e transmite a imagem dele; teclas e mouse vão por CDP.</summary>
+    private async Task RunWebGameAsync(FrameComposer composer, VideoProbe probe, ResourceLimits limits, bool exclusive, Stopwatch launchWatch, CancellationToken ct)
+    {
+        composer.ShowStatus("Abrindo a página...");
+        var host = await GameStream.Server.Web.WebGameHost.StartAsync(_profile, limits, _ffmpegPath, _log, ct);
+        _webHost = host;
+
+        if (_audioEnabled && _audioSender is { } audioSender)
+        {
+            var streamer = new AudioStreamer(_ffmpegPath, _profile.AudioBitrateKbps, (long)limits.ServerMask, audioSender, _log, ct, _profile.AudioBeep, _profile.AudioCaptureDevice);
+            if (streamer.TryStart(host.Process.Id)) _audioStreamer = streamer;
+        }
+        if (exclusive) _ = WatchGameAudioAsync(() => host.Alive, null, composer, ct);
+
+        // Espera o primeiro quadro: antes disso o vídeo seria preto.
+        var wait = Stopwatch.StartNew();
+        while (!host.Feed.HasFrame && wait.Elapsed.TotalSeconds < 30)
+        {
+            if (!host.Alive) throw new InvalidOperationException("O navegador fechou ao abrir a página.");
+            await Task.Delay(50, ct);
+        }
+        if (!host.Feed.HasFrame)
+            throw new InvalidOperationException("A página não gerou imagem em 30 s (confira o endereço e a internet do PC).");
+
+        var framing = composer.ShowWeb(host.Feed);
+        probe.ResetStill();
+        _gameShownWatch = Stopwatch.StartNew();
+        _gameState = (int)GameState.Running;
+        _log.LogInformation("Página web aberta após {Ms} ms (navegador \"{Browser}\", sem janela): {Framing}", launchWatch.ElapsedMilliseconds, host.BrowserPath, framing);
+
+        _webKeys = new WebKeys(host.Post);
+        if (_profile.Mouse)
+        {
+            var fitMode = _display.Fit;
+            _mouse = new WebMouse(host.Post, host.ViewportWidth, host.ViewportHeight, () => (_canvasW, _canvasH, fitMode),
+                _profile.MouseExclude.Select(b => (b.X, b.Y, b.W, b.H)).ToList());
+        }
+        _log.LogInformation("Entrada web pronta: só letras, números, setas, CTRL, SHIFT e ESC, enviados só à página (sem janela, sem foco, sem Windows).");
+
+        while (!ct.IsCancellationRequested && host.Alive) await Task.Delay(500, ct);
+
+        if (!ct.IsCancellationRequested)
+        {
+            _log.LogWarning("O navegador encerrou após {Sec:0} s de transmissão.", _gameShownWatch.Elapsed.TotalSeconds);
+            _gameState = (int)GameState.Exited;
+            _webKeys?.ReleaseAll(); _webKeys = null;
+            _mouse?.ReleaseAll(); _mouse = null;
+            Interlocked.Exchange(ref _webHost, null)?.Dispose();
+            _audioStreamer?.Dispose();
+            composer.ShowStatus(_fatalMessage ?? "Página encerrada.");
         }
     }
 
@@ -670,7 +745,7 @@ public sealed class StreamSession
     }
 
     /// <summary>Espera o jogo tocar 3 s no dispositivo certo; se não tocar, fecha o jogo e avisa o cliente.</summary>
-    private async Task WatchGameAudioAsync(LaunchedGame game, FrameComposer composer, CancellationToken ct)
+    private async Task WatchGameAudioAsync(Func<bool> alive, LaunchedGame? game, FrameComposer composer, CancellationToken ct)
     {
         var gate = new GameAudioGate(confirmMs: 3000, timeoutMs: Math.Max(5, _profile.AudioStartTimeoutSec) * 1000);
         var watch = Stopwatch.StartNew();
@@ -697,7 +772,7 @@ public sealed class StreamSession
                     return;
                 }
                 // Launchers (ex.: Chrome em modo app) podem encerrar o processo inicial e seguir vivos em outro: vale a janela.
-                bool exited = !Native.IsWindow(game.WindowHandle);
+                bool exited = !alive();
                 if (exited || state == GateState.TimedOut)
                 {
                     string why = exited
@@ -723,6 +798,9 @@ public sealed class StreamSession
         RestoreAudioDevices();
         _gameState = (int)GameState.Exited;
         Interlocked.Exchange(ref _game, null)?.Dispose();
+        Interlocked.Exchange(ref _webHost, null)?.Dispose();
+        _webKeys?.ReleaseAll();
+        _webKeys = null;
         if (game is not null && !ReferenceEquals(game, _game)) { try { game.Dispose(); } catch { /* ignora */ } }
         composer.ShowStatus(message);
         try
@@ -831,8 +909,15 @@ public sealed class StreamSession
                 }
 
                 var input = _input; // ainda null enquanto o jogo abre: teclas são ignoradas
+                var webKeys = _webKeys;
                 ClientActivity.KeyResult result;
-                if (input is null) result = ClientActivity.KeyResult.GameNotReady;
+                if (webKeys is not null)
+                    result = webKeys.Handle(key, down) switch
+                    {
+                        KeyOutcome.Rejected => ClientActivity.KeyResult.Rejected,
+                        _ => ClientActivity.KeyResult.Accepted
+                    };
+                else if (input is null) result = ClientActivity.KeyResult.GameNotReady;
                 else result = input.Handle(key, down) switch
                 {
                     KeyOutcome.Rejected => ClientActivity.KeyResult.Rejected,

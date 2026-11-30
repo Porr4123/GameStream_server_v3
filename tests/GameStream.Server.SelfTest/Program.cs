@@ -8,6 +8,7 @@ using GameStream.Server.Input;
 using GameStream.Server.Net;
 using GameStream.Server.Sandbox;
 using GameStream.Server.Streaming;
+using GameStream.Server.Web;
 
 // Autoteste do caminho do vídeo (ffmpeg -> divisor de quadros -> fila de envio -> WebSocket), sem celular e sem jogo.
 // Não usa GDI nem janelas: roda no Windows e também em Linux/macOS. Precisa do ffmpeg (tools\ffmpeg.exe ou PATH).
@@ -47,6 +48,7 @@ await TestSpsAndFfmpegCheckAsync();
 await TestFrozenGameScenarioAsync();
 TestDebugHub();
 await TestAudioAsync();
+await TestWebEngineAsync();
 
 Console.WriteLine();
 if (failures.Count == 0)
@@ -1208,6 +1210,98 @@ async Task TestAudioAsync()
     try { await sender.RunAudioAsync(cts.Token); } catch (OperationCanceledException) { }
     var msgs = ws.Sent.Where(m => m.Type == WebSocketMessageType.Binary).ToList();
     Check(msgs.Count == 1 && msgs[0].Data.SequenceEqual(new byte[] { 2, 0, 9, 8, 7 }), "mensagem de áudio = [2][0][quadro AAC]");
+}
+
+static string? FindTestChrome()
+{
+    var env = Environment.GetEnvironmentVariable("GAMESTREAM_CHROME");
+    if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;
+    return WebGameHost.FindBrowser(null);
+}
+
+async Task TestWebEngineAsync()
+{
+    Section("Modo web (Chrome sem janela + DevTools)");
+
+    // Parte sem navegador: mapa de teclas e regras.
+    var sent = new List<(string M, System.Text.Json.Nodes.JsonObject P)>();
+    var keys = new WebKeys((m, p) => sent.Add((m, p)));
+    Check(keys.Handle("F1", true) == KeyOutcome.Rejected && keys.Handle("WIN", true) == KeyOutcome.Rejected && sent.Count == 0, "web: F1/Windows recusados, nada enviado");
+    Check(keys.Handle("A", true) == KeyOutcome.Sent && keys.Handle("A", true) == KeyOutcome.Ignored, "web: A envia uma vez (repetição ignorada)");
+    Check(keys.Handle("CTRL", true) == KeyOutcome.Sent && keys.Handle("ESC", true) == KeyOutcome.Rejected, "web: CTRL+ESC bloqueado");
+    keys.ReleaseAll();
+    Check(sent.Count(x => (string)x.P["type"]! == "keyUp") == 2, "web: ReleaseAll solta as teclas apertadas");
+    Check(WebKeys.Describe("UP") is ("ArrowUp", "ArrowUp", 38) && WebKeys.Describe("a") is ("a", "KeyA", 65) && WebKeys.Describe("5").Code == "Digit5", "web: nomes DOM das teclas");
+    foreach (var n in KeyMap.Names) { try { WebKeys.Describe(n); } catch { Check(false, "web: tecla sem descrição " + n); } }
+
+    var msent = new List<(string M, System.Text.Json.Nodes.JsonObject P)>();
+    long clock = 0;
+    var wm = new WebMouse((m, p) => msent.Add((m, p)), 1280, 720, () => (1280, 720, FitMode.Fit),
+        new List<(double, double, double, double)> { (0.0, 0.0, 0.2, 0.2) }, () => clock += 20);
+    Check(wm.Handle("down", "left", 0.1, 0.1) == MouseOutcome.Ignored && msent.Count == 0, "web: mouse dentro da caixa de exclusão não é enviado");
+    Check(wm.Handle("down", "middle", 0.5, 0.5) == MouseOutcome.Rejected, "web: botão do meio recusado");
+    Check(wm.Handle("down", "left", 0.5, 0.5) == MouseOutcome.Sent && msent.Any(x => (string)x.P["type"]! == "mousePressed" && (double)x.P["x"]! == 640 && (double)x.P["y"]! == 360), "web: toque no centro vira (640,360)");
+    wm.ReleaseAll();
+    Check(msent.Last().M == "Input.dispatchMouseEvent" && (string)msent.Last().P["type"]! == "mouseReleased", "web: ReleaseAll solta o botão");
+    var wm2 = new WebMouse((m, p) => msent.Add((m, p)), 1280, 720, () => (1000, 1000, FitMode.Fit), null, () => clock += 20);
+    Check(wm2.Handle("down", "left", 0.5, 0.01) == MouseOutcome.Ignored && wm2.TakeStats().Outside == 1, "web: faixa preta do Fit é descartada");
+
+    // Parte com navegador real.
+    var chrome = FindTestChrome();
+    if (chrome is null) { Console.WriteLine("  (sem Chrome/Chromium: parte real do modo web pulada; defina GAMESTREAM_CHROME)"); return; }
+    var ffmpeg = FindTool("ffmpeg");
+    var dir = Path.Combine(Path.GetTempPath(), "gs-web-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(dir);
+    var page = Path.Combine(dir, "t.html");
+    File.WriteAllText(page, """
+        <html><body style="margin:0"><canvas id=c width=640 height=360></canvas><script>
+        var x=document.getElementById('c').getContext('2d'),n=0,log=[];
+        function f(){x.fillStyle=(n++%2)?'#d02020':'#d03030';x.fillRect(0,0,640,360);requestAnimationFrame(f)}f();
+        addEventListener('keydown',e=>log.push('kd:'+e.key+':'+e.code+':'+e.keyCode));
+        addEventListener('keyup',e=>log.push('ku:'+e.key));
+        addEventListener('mousedown',e=>log.push('md:'+e.clientX+','+e.clientY+':'+e.button));
+        addEventListener('mouseup',e=>log.push('mu:'+e.button));
+        </script></body></html>
+        """);
+    var profile = new GameProfile { Id = "t", Folder = dir, Engine = "web", Exe = chrome, Url = new Uri(page).AbsoluteUri,
+        ViewportWidth = 640, ViewportHeight = 360, Args = "--no-sandbox --disable-gpu" };
+    var limits = ResourceLimits.Compute(0, 0, 0);
+    WebGameHost? host = null;
+    try
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        if (ffmpeg is null) { Console.WriteLine("  sem ffmpeg: parte real pulada"); return; }
+        host = await WebGameHost.StartAsync(profile, limits, ffmpeg, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cts.Token);
+        var sw = Stopwatch.StartNew();
+        while (!host.Feed.HasFrame && sw.Elapsed.TotalSeconds < 20) await Task.Delay(50);
+        if (ffmpeg is null) { Console.WriteLine("  sem ffmpeg: pulado"); return; }
+        Check(host.Feed.HasFrame, "web: chegou imagem do navegador sem janela");
+        var buf = new byte[640 * 360 * 4];
+        host.Feed.CopyLatest(buf);
+        int o = (180 * 640 + 320) * 4;
+        Check(buf[o + 2] > 150 && buf[o + 1] < 90 && buf[o] < 90, $"web: o quadro tem a cor da página (R={buf[o + 2]} G={buf[o + 1]} B={buf[o]})");
+
+        var k = new WebKeys(host.Post);
+        k.Handle("A", true); k.Handle("A", false); k.Handle("UP", true); k.Handle("UP", false); k.Handle("F5", true);
+        var m = new WebMouse(host.Post, 640, 360, () => (1280, 720, FitMode.Fit));
+        m.Handle("down", "left", 0.5, 0.5); m.Handle("up", "left", 0.5, 0.5);
+        m.Handle("down", "right", 0.25, 0.5); m.Handle("up", "right", 0.25, 0.5);
+        await Task.Delay(500);
+        var log = await host.EvaluateAsync("log.join('|')") ?? "";
+        Console.WriteLine("  log da página: " + log);
+        Check(log.Contains("kd:a:KeyA:65") && log.Contains("ku:a") && log.Contains("kd:ArrowUp:ArrowUp:38"), "web: teclas chegam à página");
+        Check(!log.Contains("F5"), "web: F5 nunca chega");
+        Check(log.Contains("md:320,180:0") && log.Contains("mu:0") && log.Contains("md:160,180:2"), "web: mouse esquerdo e direito chegam nas posições certas");
+        Check(host.Alive, "web: navegador vivo");
+    }
+    catch (Exception ex) { Check(false, "web: erro no teste real: " + ex.Message); }
+    finally
+    {
+        host?.Dispose();
+        await Task.Delay(300);
+        Check(host is null || !host.Alive, "web: Dispose encerra o navegador");
+        try { Directory.Delete(dir, true); } catch { /* ignora */ }
+    }
 }
 
 static async Task<(int Code, string Output)> RunAsync(string file, params string[] args)

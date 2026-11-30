@@ -101,7 +101,15 @@ public sealed class ProfileStore
         profile.Folder = folder;
         if (string.IsNullOrWhiteSpace(profile.Name)) profile.Name = folderName;
 
-        if (string.IsNullOrWhiteSpace(profile.Exe))
+        if (profile.IsWeb)
+        {
+            if (string.IsNullOrWhiteSpace(profile.Url))
+            {
+                Console.WriteLine($"[jogos] '{folderName}': engine \"web\" precisa de \"url\" no game.json.");
+                return null;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(profile.Exe))
         {
             var found = ExeDiscovery.Find(folder);
             if (found is null)

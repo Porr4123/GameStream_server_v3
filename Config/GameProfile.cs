@@ -156,6 +156,21 @@ public sealed class GameProfile
     /// </summary>
     public bool Mouse { get; set; } = true;
 
+    /// <summary>"window" (padrão): abre o .exe e captura a janela. "web": abre <see cref="Url"/> num Chrome/Edge SEM janela (DevTools Protocol).</summary>
+    public string Engine { get; set; } = "window";
+
+    /// <summary>Endereço do jogo no modo web (ex.: https://devast.io).</summary>
+    public string? Url { get; set; }
+
+    /// <summary>Tamanho da página no modo web.</summary>
+    public int ViewportWidth { get; set; } = 1280;
+    public int ViewportHeight { get; set; } = 720;
+
+    /// <summary>Qualidade do JPEG entre o navegador e o servidor no modo web (10-100). Menos = mais leve.</summary>
+    public int WebJpegQuality { get; set; } = 80;
+
+    [JsonIgnore] public bool IsWeb => string.Equals(Engine, "web", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Caixas onde o mouse NÃO atua (mesmo que o cliente mande), em fração do quadro transmitido: x, y, w, h de 0 a 1. O cliente também as usa.</summary>
     public List<MouseBox> MouseExclude { get; set; } = new();
 

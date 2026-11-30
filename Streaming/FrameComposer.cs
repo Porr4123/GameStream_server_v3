@@ -29,6 +29,7 @@ internal sealed class FrameComposer : IFrameSource, IDisposable
     private byte[] _frame = Array.Empty<byte>();
 
     private WindowCapture? _capture;
+    private GameStream.Server.Web.WebFrameFeed? _web;
     private bool _disposed;
 
     /// <summary>Tamanho do quadro atual (da tela de espera ou do jogo).</summary>
@@ -106,6 +107,7 @@ internal sealed class FrameComposer : IFrameSource, IDisposable
             if (_disposed) return;
             _capture?.Dispose();
             _capture = null;
+            _web = null;
             if (_w != _streamW || _h != _streamH) CreateSurface(_streamW, _streamH);
             DrawPlaceholder(text);
         }
@@ -114,7 +116,7 @@ internal sealed class FrameComposer : IFrameSource, IDisposable
     /// <summary>true enquanto o que vai para o vídeo é a captura do jogo (e não a tela de espera).</summary>
     public bool HasGame
     {
-        get { lock (_lock) return _capture is not null; }
+        get { lock (_lock) return _capture is not null || _web is not null; }
     }
 
     /// <summary>Contadores da captura desde a última leitura. Zerado se não há jogo.</summary>
@@ -158,6 +160,20 @@ internal sealed class FrameComposer : IFrameSource, IDisposable
         }
     }
 
+    /// <summary>Passa a mostrar o jogo web (Chrome sem janela): os quadros vêm prontos do <paramref name="feed"/>, no tamanho dele.</summary>
+    public string ShowWeb(GameStream.Server.Web.WebFrameFeed feed)
+    {
+        lock (_lock)
+        {
+            if (_disposed) return "composição já encerrada";
+            CreateSurface(feed.Width, feed.Height);
+            _capture?.Dispose();
+            _capture = null;
+            _web = feed;
+            return $"página web {feed.Width}x{feed.Height}; o ffmpeg ajusta para {_streamW}x{_streamH}";
+        }
+    }
+
     /// <summary>Devolve o quadro atual (BGRA). O buffer é reaproveitado: use antes de pedir o próximo.</summary>
     public byte[] NextFrame() => NextFrame(out _, out _);
 
@@ -169,6 +185,12 @@ internal sealed class FrameComposer : IFrameSource, IDisposable
             width = _w;
             height = _h;
             if (_disposed) return _frame;
+
+            if (_web is not null)
+            {
+                _web.CopyLatest(_frame); // ainda sem quadro: fica o último (preto no começo)
+                return _frame;
+            }
 
             _capture?.DrawTo(_dc, 0, 0, _w, _h);
             Native.GdiFlush();
