@@ -25,7 +25,7 @@ internal sealed class WebGameHost : IDisposable
     public int ViewportWidth { get; }
     public int ViewportHeight { get; }
     public string BrowserPath { get; }
-    public bool Alive { get { try { return !_disposed && !_process.HasExited && _cdp.IsOpen; } catch { return false; } } }
+    public bool Alive => !_disposed && _cdp.IsOpen; // a conexão CDP cai quando o navegador morre
 
     /// <summary>Envia um comando de entrada ao navegador (sem esperar resposta).</summary>
     public void Post(string method, JsonObject p) => _cdp.Post(method, p);
@@ -90,7 +90,7 @@ internal sealed class WebGameHost : IDisposable
         Directory.CreateDirectory(dir);
         try { File.Delete(Path.Combine(dir, "DevToolsActivePort")); } catch { /* ignora */ }
 
-        var psi = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var a in new[]
                  {
                      "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*", $"--user-data-dir={dir}",
@@ -110,7 +110,12 @@ internal sealed class WebGameHost : IDisposable
         try
         {
             if (OperatingSystem.IsWindows()) job = new JobObject(limits with { MemoryMb = 0 }, uiRestrictions: false);
+            log.LogInformation("Abrindo o navegador sem janela: \"{Browser}\" {Args}", browser, string.Join(' ', psi.ArgumentList));
             proc = Process.Start(psi) ?? throw new InvalidOperationException("Não consegui iniciar o navegador.");
+            var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            DataReceivedEventHandler grab = (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data) && output.Count < 15) output.Enqueue(e.Data); };
+            proc.OutputDataReceived += grab; proc.ErrorDataReceived += grab;
+            proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
             try { job?.Assign(proc); } catch (Exception ex) { log.LogWarning("Navegador fora do job de isolamento: {Msg}", ex.Message); }
 
             // Porta de depuração: o Chrome a grava em DevToolsActivePort (linha 1).
@@ -120,7 +125,13 @@ internal sealed class WebGameHost : IDisposable
             while (port == 0)
             {
                 ct.ThrowIfCancellationRequested();
-                if (proc.HasExited) throw new BrowserExitedEarly($"O navegador fechou ao abrir (código {proc.ExitCode}; {browser}).");
+                // Código 0: o programa pode ser só um "lançador" que passou a página para outro processo; dá até 10 s para a porta aparecer.
+                if (proc.HasExited && (proc.ExitCode != 0 || (DateTime.UtcNow - proc.ExitTime.ToUniversalTime()).TotalSeconds > 10))
+                {
+                    await Task.Delay(200, ct); // deixa a saída de erro chegar
+                    string said = output.IsEmpty ? "(o navegador não escreveu nada)" : string.Join(" | ", output);
+                    throw new BrowserExitedEarly($"O navegador fechou ao abrir (código {proc.ExitCode}; {browser}). Saída: {said}.");
+                }
                 if (wait.Elapsed.TotalSeconds > 30) throw new TimeoutException("O navegador não abriu a porta de controle a tempo.");
                 try
                 {
@@ -198,6 +209,7 @@ internal sealed class WebGameHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         try { Feed.Dispose(); } catch { /* ignora */ }
+        try { if (_cdp.IsOpen) _cdp.Post("Browser.close"); } catch { /* ignora */ }
         try { _cdp.Dispose(); } catch { /* ignora */ }
         try { if (!_process.HasExited) _process.Kill(true); } catch { /* ignora */ }
         try { _job?.Dispose(); } catch { /* ignora */ }

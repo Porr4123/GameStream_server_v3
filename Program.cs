@@ -79,6 +79,7 @@ else if (!ffcheck.HasX264)
 else
     app.Logger.LogInformation("ffmpeg: {Version} (libx264: sim)", ffcheck.Version);
 
+app.Logger.LogInformation("GameStream.Server versão {Version}", GameStream.Server.AppVersion.Current);
 app.Logger.LogInformation("Ambiente: {Os}, .NET {Net}, {Cpus} núcleo(s) lógico(s); sessão do Windows interativa: {Interactive}",
     System.Runtime.InteropServices.RuntimeInformation.OSDescription, Environment.Version, Environment.ProcessorCount,
     Environment.UserInteractive);
@@ -234,7 +235,7 @@ app.MapGet("/stream", async (HttpContext ctx) =>
     }
 });
 
-Console.WriteLine("=== GameStream.Server ===");
+Console.WriteLine($"=== GameStream.Server v{GameStream.Server.AppVersion.Current} ===");
 Console.WriteLine($"PIN de pareamento : {options.Pin}");
 Console.WriteLine($"Pasta dos jogos   : {gamesDir}");
 Console.WriteLine($"Jogos prontos     : {profiles.All.Count} ({string.Join(", ", profiles.All.Select(p => p.Id))})");
