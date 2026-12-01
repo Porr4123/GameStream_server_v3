@@ -61,14 +61,32 @@ internal sealed class WebGameHost : IDisposable
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    private sealed class BrowserExitedEarly(string msg) : InvalidOperationException(msg) { }
+
     public static async Task<WebGameHost> StartAsync(GameProfile profile, ResourceLimits limits, string ffmpegPath, ILogger log, CancellationToken ct)
+    {
+        try
+        {
+            return await StartOnceAsync(profile, limits, ffmpegPath, log, ct, "navegador");
+        }
+        catch (BrowserExitedEarly ex)
+        {
+            // Código 0 logo ao abrir = o navegador entregou a janela a OUTRO Chrome que já usa a mesma pasta de perfil (ex.: sobra de uma sessão
+            // anterior) e saiu. Tenta de novo com uma pasta própria desta sessão.
+            log.LogWarning("{Msg} Tentando de novo com uma pasta de perfil nova.", ex.Message);
+            string alt = "navegador-" + Environment.ProcessId;
+            return await StartOnceAsync(profile, limits, ffmpegPath, log, ct, alt);
+        }
+    }
+
+    private static async Task<WebGameHost> StartOnceAsync(GameProfile profile, ResourceLimits limits, string ffmpegPath, ILogger log, CancellationToken ct, string dirName)
     {
         if (string.IsNullOrWhiteSpace(profile.Url)) throw new InvalidOperationException("O perfil web precisa de \"url\" no game.json.");
         string? browser = FindBrowser(string.IsNullOrWhiteSpace(profile.Exe) ? null : ResolveExe(profile));
         if (browser is null) throw new InvalidOperationException("Não achei o Chrome nem o Edge. Instale um deles ou aponte \"exe\" no game.json.");
 
         int w = Math.Max(320, profile.ViewportWidth) & ~1, h = Math.Max(240, profile.ViewportHeight) & ~1;
-        string dir = Path.Combine(profile.Folder, "dados", "navegador");
+        string dir = Path.Combine(profile.Folder, "dados", dirName);
         Directory.CreateDirectory(dir);
         try { File.Delete(Path.Combine(dir, "DevToolsActivePort")); } catch { /* ignora */ }
 
@@ -102,7 +120,7 @@ internal sealed class WebGameHost : IDisposable
             while (port == 0)
             {
                 ct.ThrowIfCancellationRequested();
-                if (proc.HasExited) throw new InvalidOperationException($"O navegador fechou ao abrir (código {proc.ExitCode}).");
+                if (proc.HasExited) throw new BrowserExitedEarly($"O navegador fechou ao abrir (código {proc.ExitCode}; {browser}).");
                 if (wait.Elapsed.TotalSeconds > 30) throw new TimeoutException("O navegador não abriu a porta de controle a tempo.");
                 try
                 {
