@@ -1192,6 +1192,15 @@ async Task TestAudioAsync()
         Check(q.Level == QualityLevel.Medio, "depois de uma subida que falhou, espera mais (40 s) antes de subir de novo");
         for (int i = 0; i < 20; i++) q.Update(good, out _);
         Check(q.Level == QualityLevel.Pesado, "passado o tempo dobrado, sobe");
+        var q5 = QualityController.FromMode("auto", 6);
+        int ups = 0;
+        for (int round = 0; round < 8; round++)
+        {
+            for (int i = 0; i < 130 && q5.Level != QualityLevel.Pesado; i++) q5.Update(good, out _);
+            if (q5.Level == QualityLevel.Pesado) ups++;
+            for (int i = 0; i < 2; i++) q5.Update(bad, out _);
+        }
+        Check(ups == 3 && q5.UpgradesLocked && q5.Level != QualityLevel.Pesado, $"depois de 3 subidas que falharam, para de tentar (subidas={ups})");
         var q2 = QualityController.FromMode("leve", 6);
         for (int i = 0; i < 60; i++) q2.Update(good, out _);
         Check(q2.Level == QualityLevel.Leve && !q2.IsAdaptive, "modo fixo não muda mesmo com rede ótima");
@@ -1254,7 +1263,7 @@ async Task TestWebEngineAsync()
     Directory.CreateDirectory(dir);
     var page = Path.Combine(dir, "t.html");
     File.WriteAllText(page, """
-        <html><body style="margin:0"><canvas id=c width=640 height=360></canvas><script>
+        <html><body style="margin:0"><canvas id=c width=640 height=360></canvas><select id=s style="position:absolute;left:400px;top:20px"><option>Brasil<option>EUA<option>Europa</select><script>
         var x=document.getElementById('c').getContext('2d'),n=0,log=[];
         function f(){x.fillStyle=(n++%2)?'#d02020':'#d03030';x.fillRect(0,0,640,360);requestAnimationFrame(f)}f();
         addEventListener('keydown',e=>log.push('kd:'+e.key+':'+e.code+':'+e.keyCode));
@@ -1289,6 +1298,19 @@ async Task TestWebEngineAsync()
         m.Handle("down", "right", 0.25, 0.5); m.Handle("up", "right", 0.25, 0.5);
         await Task.Delay(300);
         var log = await host.EvaluateAsync("log.join('|')") ?? "";
+        await host.EvaluateAsync("log.length=0;held.length=0;");
+
+        // <select>: a lista nativa não aparece sem janela; o servidor a substitui por uma lista dentro da página.
+        m.Handle("click", "left", 410.0 / 640, 30.0 / 360);
+        await Task.Delay(300);
+        var listOpen = await host.EvaluateAsync("document.getElementById('__gs_sel')?document.getElementById('__gs_sel').children.length:0");
+        Check(listOpen == "3", "web: clicar num <select> abre a lista dentro da página (itens=" + listOpen + ")");
+        var rect = await host.EvaluateAsync("(function(){var r=document.getElementById('__gs_sel').children[2].getBoundingClientRect();return Math.round(r.left+10)+','+Math.round(r.top+8)})()") ?? "0,0";
+        var rp = rect.Split(',');
+        m.Handle("click", "left", double.Parse(rp[0]) / 640, double.Parse(rp[1]) / 360);
+        await Task.Delay(300);
+        var chosen = await host.EvaluateAsync("document.getElementById('s').value+'|'+(document.getElementById('__gs_sel')?'aberta':'fechada')");
+        Check(chosen == "Europa|fechada", "web: escolher na lista troca o valor do <select> (" + chosen + ")");
         await host.EvaluateAsync("log.length=0;held.length=0;");
         m.Handle("down", "left", 0.4, 0.4); // segurar: botão fica apertado enquanto o dedo anda
         for (int i = 0; i < 10; i++) { m.Handle("move", "left", 0.4 + i * 0.02, 0.4); await Task.Delay(20); }

@@ -187,6 +187,7 @@ internal sealed class WebGameHost : IDisposable
                 {
                     ["source"] = "addEventListener('dragstart',function(e){e.preventDefault()},true);addEventListener('selectstart',function(e){e.preventDefault()},true);"
                 });
+                await cdp.CallAsync("Page.addScriptToEvaluateOnNewDocument", new JsonObject { ["source"] = SelectPolyfill.Script });
                 await cdp.CallAsync("Input.setInterceptDrags", new JsonObject { ["enabled"] = true });
             }
             catch (Exception ex) { log.LogWarning("Não consegui bloquear o arrastar-e-soltar da página: {Msg}", ex.Message); }

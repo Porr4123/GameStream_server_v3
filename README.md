@@ -445,3 +445,9 @@ Para jogos HTML (ex.: devast.io). O servidor abre a página num Chrome/Edge **he
 `webGpu` (padrão true): o Chrome sem janela desenha com a placa de vídeo (ANGLE/Direct3D 11). Se a imagem vier preta ou o navegador fechar, use `"webGpu": false`.
 
 Não precisa de `exe` (o Chrome/Edge é procurado nos caminhos padrão; `exe` pode apontar outro). Perfil do navegador em `dados\navegador` (logins ficam ali). O som usa o mesmo fluxo de dispositivo/modo exclusivo dos outros jogos. Se a imagem vier pesada, baixe `webJpegQuality` ou `viewportWidth/Height`.
+
+### Modo web: escolher servidor/região e diagnóstico de toques
+
+- Listas `<select>` (ex.: escolher servidor) não aparecem num Chrome sem janela; o servidor as troca por uma lista desenhada dentro da página, que aceita o toque do celular.
+- O log mostra o que a página tem sob os primeiros 40 toques (`Toque em (x,y) da página caiu em: ...`), para achar botões que não respondem.
+- O modo automático de qualidade para de subir para "pesado" depois de 3 subidas que falharam na sessão (cada troca reinicia o ffmpeg e congela a imagem). Para fixar: `"qualityMode": "medio"` no `game.json`.

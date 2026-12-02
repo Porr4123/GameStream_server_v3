@@ -434,6 +434,7 @@ public sealed class StreamSession
                       $"{GameProbe.Sim(g.Foreground).Replace("sim", "em primeiro plano").Replace("não", "sem foco")}, " +
                       $"{g.ClientWidth}x{g.ClientHeight} em ({g.WindowX},{g.WindowY}), CPU {lastCpu:0}% de 1 núcleo" +
                       (_rehides > 0 ? $", reescondida {_rehides}x" : "")
+                    : _webHost is { } wh ? $"Jogo: página web {(wh.Alive ? "ativa" : "FECHOU")} (navegador sem janela)"
                     : exited ? "Jogo: encerrado" : "Jogo: ainda abrindo";
 
                 string keys = $"Cliente: {_client}" + (inp is { } i0 ? $"; enviadas ao jogo {i0.Sent}, foco recusado {i0.FocusFailures}x" : "");
@@ -719,7 +720,7 @@ public sealed class StreamSession
         {
             var fitMode = _display.Fit;
             _mouse = new WebMouse(host.Post, host.ViewportWidth, host.ViewportHeight, () => (_canvasW, _canvasH, fitMode),
-                _profile.MouseExclude.Select(b => (b.X, b.Y, b.W, b.H)).ToList());
+                _profile.MouseExclude.Select(b => (b.X, b.Y, b.W, b.H)).ToList(), onPress: (px, py) => DescribePressedElement(host, px, py));
         }
         _log.LogInformation("Entrada web pronta: só letras, números, setas, CTRL, SHIFT e ESC, enviados só à página (sem janela, sem foco, sem Windows).");
 
@@ -735,6 +736,26 @@ public sealed class StreamSession
             _audioStreamer?.Dispose();
             composer.ShowStatus(_fatalMessage ?? "Página encerrada.");
         }
+    }
+
+    private long _pressLogged;
+
+    /// <summary>Diagnóstico: o que há na página sob o toque (os 40 primeiros), para saber se o clique caiu no botão certo.</summary>
+    private void DescribePressedElement(GameStream.Server.Web.WebGameHost host, double px, double py)
+    {
+        if (Interlocked.Increment(ref _pressLogged) > 40) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                string js = $"(function(){{var e=document.elementFromPoint({px.ToString(System.Globalization.CultureInfo.InvariantCulture)},{py.ToString(System.Globalization.CultureInfo.InvariantCulture)});" +
+                            "if(!e)return 'nada';var t=(e.innerText||e.value||'').toString().replace(/\\s+/g,' ').slice(0,40);" +
+                            "return e.tagName+(e.id?'#'+e.id:'')+(e.className&&e.className.toString?'.'+e.className.toString().split(' ').join('.'):'')+(t?' \"'+t+'\"':'');})()";
+                var what = await host.EvaluateAsync(js);
+                _log.LogInformation("Toque em ({X:0},{Y:0}) da página caiu em: {What}", px, py, what ?? "?");
+            }
+            catch (Exception) { /* diagnóstico: ignora */ }
+        });
     }
 
     private DefaultRenderDevice? _defaultDevice;

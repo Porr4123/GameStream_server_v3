@@ -99,6 +99,7 @@ public sealed class WebMouse : IMouseHandler
     private readonly Func<(int W, int H, FitMode Fit)> _canvas;
     private readonly IReadOnlyList<(double X, double Y, double W, double H)> _exclude;
     private readonly Func<long> _nowMs;
+    private readonly Action<double, double>? _onPress;
     private readonly object _lock = new();
     private bool _leftDown, _rightDown;
     /// <summary>Botões apertados agora (para o log).</summary>
@@ -109,8 +110,9 @@ public sealed class WebMouse : IMouseHandler
 
     internal WebMouse(Action<string, JsonObject> send, int viewportW, int viewportH,
         Func<(int W, int H, FitMode Fit)> canvas,
-        IReadOnlyList<(double X, double Y, double W, double H)>? exclude = null, Func<long>? nowMs = null)
+        IReadOnlyList<(double X, double Y, double W, double H)>? exclude = null, Func<long>? nowMs = null, Action<double, double>? onPress = null)
     {
+        _onPress = onPress;
         _send = send; _vw = viewportW; _vh = viewportH; _canvas = canvas;
         _exclude = exclude ?? Array.Empty<(double, double, double, double)>();
         _nowMs = nowMs ?? (() => Environment.TickCount64);
@@ -192,6 +194,7 @@ public sealed class WebMouse : IMouseHandler
 
     private void Press(double x, double y, bool right)
     {
+        _onPress?.Invoke(x, y);
         Dispatch("mouseMoved", x, y, null, Buttons());
         if (right) _rightDown = true; else _leftDown = true;
         Dispatch("mousePressed", x, y, right ? "right" : "left", Buttons());

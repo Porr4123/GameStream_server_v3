@@ -32,7 +32,7 @@ internal readonly record struct NetSample(long Overflows, int Queued, long MaxSe
 /// <summary>
 /// Escolhe o modo de transmissão pela qualidade da rede. Chame <see cref="Update"/> uma vez por segundo.
 /// Desce rápido (2 segundos ruins nos últimos 4) e sobe devagar (20 s seguidos bons, e cada vez que a subida falha o
-/// tempo de espera dobra, até 2 min), para não ficar alternando entre dois modos.
+/// tempo de espera dobra, até 2 min; depois de 3 subidas que falharam, não sobe mais), para não ficar alternando entre dois modos.
 /// </summary>
 internal sealed class QualityController
 {
@@ -41,6 +41,7 @@ internal sealed class QualityController
     private const int DownCooldown = 4; // entre duas descidas seguidas (depois de subir, pode descer logo)
     private const int UpWaitBase = 20;
     private const int UpWaitMax = 120;
+    private const int MaxFailedUps = 3;
 
     private readonly bool _adaptive;
     private readonly int _queueLimit;
@@ -51,6 +52,10 @@ internal sealed class QualityController
     private int _upWait = UpWaitBase;
     private int _lastUp = -1000;
     private int _lastDown = -1000;
+    private int _failedUps;
+
+    /// <summary>true: a subida falhou 3 vezes seguidas nesta sessão; não tenta mais (cada troca reinicia o ffmpeg e congela a imagem).</summary>
+    public bool UpgradesLocked => _failedUps >= MaxFailedUps;
 
     public QualityController(QualityLevel start, bool adaptive, int queueLimit = 6)
     {
@@ -93,20 +98,20 @@ internal sealed class QualityController
         if (Level > QualityLevel.Leve && _recent.Count(b => b) >= DownBadSeconds && _now - _lastDown >= DownCooldown)
         {
             // Se acabamos de subir e já deu problema, a subida foi cedo demais: espera mais antes da próxima.
-            if (_now - _lastUp < 45) _upWait = Math.Min(_upWait * 2, UpWaitMax);
+            if (_now - _lastUp < 45) { _upWait = Math.Min(_upWait * 2, UpWaitMax); _failedUps++; }
             Level--;
             _lastDown = _now;
             return Changed(s, "a rede não acompanhou (fila/descartes/envio lento)", out reason);
         }
 
-        if (Level < QualityLevel.Pesado && _goodStreak >= _upWait && _now - _lastChange >= _upWait)
+        if (Level < QualityLevel.Pesado && !UpgradesLocked && _goodStreak >= _upWait && _now - _lastChange >= _upWait)
         {
             Level++;
             _lastUp = _now;
             return Changed(s, $"rede estável há {_goodStreak} s", out reason);
         }
 
-        if (Level == QualityLevel.Pesado && _goodStreak >= 120) _upWait = UpWaitBase; // rede boa por muito tempo: esquece o histórico
+        if (Level == QualityLevel.Pesado && _goodStreak >= 120) { _upWait = UpWaitBase; _failedUps = 0; } // rede boa por muito tempo: esquece o histórico
         return null;
     }
 
