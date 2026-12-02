@@ -163,6 +163,7 @@ internal sealed class WebGameHost : IDisposable
             cdp = await CdpClient.ConnectAsync(wsUrl, ct);
             long mask = (long)limits.ServerMask;
             feed = new WebFrameFeed(ffmpegPath, w, h, mask);
+            log.LogInformation("Imagem do navegador: decodificação por {Mode}{Why}.", feed.Mode, feed.FallbackReason is { } r && feed.Mode == "ffmpeg" ? $" (GDI+ indisponível: {r})" : "");
             var f = feed;
             var c = cdp;
             cdp.Event += (method, p) =>
@@ -177,6 +178,16 @@ internal sealed class WebGameHost : IDisposable
             };
 
             await cdp.CallAsync("Page.enable");
+            // Segurar o botão e andar não pode iniciar arrastar-e-soltar nem seleção de texto da página (isso cancelaria o botão apertado).
+            try
+            {
+                await cdp.CallAsync("Page.addScriptToEvaluateOnNewDocument", new JsonObject
+                {
+                    ["source"] = "addEventListener('dragstart',function(e){e.preventDefault()},true);addEventListener('selectstart',function(e){e.preventDefault()},true);"
+                });
+                await cdp.CallAsync("Input.setInterceptDrags", new JsonObject { ["enabled"] = true });
+            }
+            catch (Exception ex) { log.LogWarning("Não consegui bloquear o arrastar-e-soltar da página: {Msg}", ex.Message); }
             await cdp.CallAsync("Emulation.setDeviceMetricsOverride", new JsonObject
             {
                 ["width"] = w, ["height"] = h, ["deviceScaleFactor"] = 1, ["mobile"] = false

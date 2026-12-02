@@ -101,6 +101,8 @@ public sealed class WebMouse : IMouseHandler
     private readonly Func<long> _nowMs;
     private readonly object _lock = new();
     private bool _leftDown, _rightDown;
+    /// <summary>Botões apertados agora (para o log).</summary>
+    public string HeldText => _leftDown && _rightDown ? "esquerdo+direito" : _leftDown ? "esquerdo" : _rightDown ? "direito" : "nenhum";
     private double _lastX, _lastY;
     private long _lastMoveAt = long.MinValue / 2;
     private long _sent, _rejected, _outside;
@@ -156,7 +158,7 @@ public sealed class WebMouse : IMouseHandler
                     long now = _nowMs();
                     if (now - _lastMoveAt < MoveIntervalMs) return MouseOutcome.Ignored;
                     _lastMoveAt = now;
-                    Dispatch("mouseMoved", px, py, null, 0);
+                    Dispatch("mouseMoved", px, py, null, Buttons());
                     break;
                 }
                 case "down":
@@ -206,7 +208,7 @@ public sealed class WebMouse : IMouseHandler
         _lastX = x; _lastY = y;
         var p = new JsonObject { ["type"] = type, ["x"] = Math.Round(x, 1), ["y"] = Math.Round(y, 1), ["buttons"] = buttons };
         if (button is not null) { p["button"] = button; p["clickCount"] = 1; }
-        else p["button"] = "none";
+        else p["button"] = _leftDown ? "left" : _rightDown ? "right" : "none"; // como o Puppeteer: movimento com botão apertado diz qual
         _send("Input.dispatchMouseEvent", p);
     }
 

@@ -44,7 +44,7 @@ public sealed class StreamSession
     private volatile WebKeys? _webKeys;
     private GameStream.Server.Web.WebGameHost? _webHost;
     private int _canvasW, _canvasH;
-    private long _mouseLogged, _mouseRecv;
+    private long _mouseLogged, _mouseRecv, _mouseHoldLogged;
     private LaunchedGame? _game;
     private AudioStreamer? _audioStreamer;
     private GameAudioMuter? _muter;
@@ -419,7 +419,11 @@ public sealed class StreamSession
                       $"preto {vp.BlackRatio * 100:0}%, brilho {vp.MeanLuma:0}/255"
                     : $"Imagem: tela de espera ({(launched ? "jogo não está sendo mostrado" : "jogo ainda abrindo")})";
 
-                string capture = composer.HasGame
+                var web = _webHost?.Feed.TakeCounters();
+                string capture = web is { } wc
+                    ? $"Navegador: {wc.Received / (double)window:0.#} quadros/s recebidos, {wc.Decoded / (double)window:0.#} decodificados ({_webHost?.Feed.Mode}, média {wc.AvgDecodeMs:0.0} ms), " +
+                      $"{wc.Dropped} trocados por um mais novo" + (_webHost?.Feed.BadSizeFrames > 0 ? $", {_webHost.Feed.BadSizeFrames} com tamanho errado" : "")
+                    : composer.HasGame
                     ? $"Captura: média {vp.AvgCaptureMs:0.0} ms (pior {vp.MaxCaptureMs:0} ms), {cap.Failures} falha(s) em {cap.Attempts}, " +
                       $"janela travada em {cap.HungSkips} quadro(s)"
                     : "Captura: -";
@@ -948,6 +952,10 @@ public sealed class StreamSession
                     }
                     string? act = Str(obj["a"]);
                     var res = mouse.Handle(act, Str(obj["b"]), mx, my);
+                    // Segurar/soltar (down/up) sempre vai para o log: é o que mostra se o botão ficou apertado.
+                    if (act is "down" or "up" && Interlocked.Increment(ref _mouseHoldLogged) <= 300)
+                        _log.LogInformation("Mouse {Act} {Btn} em {X:0.00},{Y:0.00}: {Res}; botões apertados agora: {Held}", act, Str(obj["b"]) ?? "left", mx, my,
+                            res, (mouse as WebMouse)?.HeldText ?? "?");
                     if (res == MouseOutcome.Rejected && Interlocked.Increment(ref _mouseLogged) <= 5)
                         _log.LogWarning("Mouse recusado ({Act} {Btn} em {X:0.00},{Y:0.00}): botão/ação inválidos ou a janela sob o ponto não é do jogo.",
                             act, Str(obj["b"]), mx, my);

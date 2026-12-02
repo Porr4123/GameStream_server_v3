@@ -1261,6 +1261,7 @@ async Task TestWebEngineAsync()
         addEventListener('keyup',e=>log.push('ku:'+e.key));
         addEventListener('mousedown',e=>log.push('md:'+e.clientX+','+e.clientY+':'+e.button));
         addEventListener('mouseup',e=>log.push('mu:'+e.button));
+        var held=[];addEventListener('mousemove',e=>held.push(e.buttons));
         </script></body></html>
         """);
     var profile = new GameProfile { Id = "t", Folder = dir, Engine = "web", Exe = chrome, Url = new Uri(page).AbsoluteUri,
@@ -1286,8 +1287,17 @@ async Task TestWebEngineAsync()
         var m = new WebMouse(host.Post, 640, 360, () => (1280, 720, FitMode.Fit));
         m.Handle("down", "left", 0.5, 0.5); m.Handle("up", "left", 0.5, 0.5);
         m.Handle("down", "right", 0.25, 0.5); m.Handle("up", "right", 0.25, 0.5);
-        await Task.Delay(500);
+        await Task.Delay(300);
         var log = await host.EvaluateAsync("log.join('|')") ?? "";
+        await host.EvaluateAsync("log.length=0;held.length=0;");
+        m.Handle("down", "left", 0.4, 0.4); // segurar: botão fica apertado enquanto o dedo anda
+        for (int i = 0; i < 10; i++) { m.Handle("move", "left", 0.4 + i * 0.02, 0.4); await Task.Delay(20); }
+        await Task.Delay(400);
+        var heldMoves = await host.EvaluateAsync("held.length+':'+held.filter(b=>b===1).length+':'+log.join(',')") ?? "";
+        m.Handle("up", "left", 0.6, 0.4);
+        await Task.Delay(200);
+        Console.WriteLine("  segurar: " + heldMoves);
+        Check(heldMoves.EndsWith(":md:256,144:0") && int.Parse(heldMoves.Split(':')[1]) >= 10, "web: segurar mantém o botão apertado em todos os movimentos e sem soltar sozinho");
         Console.WriteLine("  log da página: " + log);
         Check(log.Contains("kd:a:KeyA:65") && log.Contains("ku:a") && log.Contains("kd:ArrowUp:ArrowUp:38"), "web: teclas chegam à página");
         Check(!log.Contains("F5"), "web: F5 nunca chega");
