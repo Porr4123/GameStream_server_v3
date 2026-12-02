@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>GameStream.Server</RootNamespace>
     <!-- Versão mostrada no console e no log. Suba a cada entrega. -->
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

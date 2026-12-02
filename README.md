@@ -442,4 +442,6 @@ Para jogos HTML (ex.: devast.io). O servidor abre a página num Chrome/Edge **he
 }
 ```
 
+`webGpu` (padrão true): o Chrome sem janela desenha com a placa de vídeo (ANGLE/Direct3D 11). Se a imagem vier preta ou o navegador fechar, use `"webGpu": false`.
+
 Não precisa de `exe` (o Chrome/Edge é procurado nos caminhos padrão; `exe` pode apontar outro). Perfil do navegador em `dados\navegador` (logins ficam ali). O som usa o mesmo fluxo de dispositivo/modo exclusivo dos outros jogos. Se a imagem vier pesada, baixe `webJpegQuality` ou `viewportWidth/Height`.

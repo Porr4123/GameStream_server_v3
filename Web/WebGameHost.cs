@@ -100,6 +100,8 @@ internal sealed class WebGameHost : IDisposable
                      "--no-first-run", "--no-default-browser-check", "--disable-features=Translate", "about:blank"
                  })
             psi.ArgumentList.Add(a);
+        if (profile.WebGpu && OperatingSystem.IsWindows())
+            foreach (var a in new[] { "--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-angle=d3d11" }) psi.ArgumentList.Add(a);
         if (!string.IsNullOrWhiteSpace(profile.Args))
             foreach (var a in profile.Args.Split(' ', StringSplitOptions.RemoveEmptyEntries)) psi.ArgumentList.Add(a);
 

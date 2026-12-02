@@ -169,6 +169,9 @@ public sealed class GameProfile
     /// <summary>Qualidade do JPEG entre o navegador e o servidor no modo web (10-100). Menos = mais leve.</summary>
     public int WebJpegQuality { get; set; } = 80;
 
+    /// <summary>Modo web: pede ao Chrome para desenhar com a placa de vídeo do PC (ANGLE/Direct3D 11), ainda sem janela. false = desenho por software.</summary>
+    public bool WebGpu { get; set; } = true;
+
     [JsonIgnore] public bool IsWeb => string.Equals(Engine, "web", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Caixas onde o mouse NÃO atua (mesmo que o cliente mande), em fração do quadro transmitido: x, y, w, h de 0 a 1. O cliente também as usa.</summary>
