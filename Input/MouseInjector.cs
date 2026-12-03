@@ -15,6 +15,8 @@ internal interface IWindowMessenger
     (IntPtr Child, int X, int Y) ChildAt(IntPtr hwnd, int x, int y);
 
     uint OwnerPid(IntPtr hwnd);
+    /// <summary>Converte um ponto de cliente da janela para coordenadas de tela.</summary>
+    (int X, int Y) ToScreen(IntPtr hwnd, int x, int y);
     void Post(IntPtr hwnd, uint msg, nint wParam, nint lParam);
 }
 
@@ -42,6 +44,12 @@ internal sealed class Win32Messenger : IWindowMessenger
     }
 
     public uint OwnerPid(IntPtr hwnd) => Native.GetOwnerPid(hwnd);
+    public (int X, int Y) ToScreen(IntPtr hwnd, int x, int y)
+    {
+        var pt = new Native.POINT { X = x, Y = y };
+        Native.ClientToScreen(hwnd, ref pt);
+        return (pt.X, pt.Y);
+    }
     public void Post(IntPtr hwnd, uint msg, nint wParam, nint lParam) => Native.PostMessage(hwnd, msg, wParam, lParam);
 }
 
@@ -150,6 +158,33 @@ public sealed class MouseInjector : IMouseHandler
                     });
                     break;
             }
+            return Count(MouseOutcome.Sent);
+        }
+    }
+
+    /// <summary>Roda do mouse (um clique da roda = 120). Sem x,y usa o último ponto onde o mouse esteve.</summary>
+    public MouseOutcome Scroll(string? direction, double? x, double? y)
+    {
+        int delta = (direction ?? "").ToLowerInvariant() switch { "up" => 120, "down" => -120, _ => 0 };
+        if (delta == 0) return Count(MouseOutcome.Rejected);
+
+        lock (_lock)
+        {
+            IntPtr target; int cx, cy;
+            if (x is { } nx && y is { } ny)
+            {
+                if (!TryResolve(nx, ny, out target, out cx, out cy, out var bad)) return Count(bad);
+            }
+            else
+            {
+                if (_lastTarget == IntPtr.Zero) return MouseOutcome.Ignored; // ainda não há ponto conhecido
+                target = _lastTarget; cx = _lastX; cy = _lastY;
+            }
+
+            var (sx, sy) = _win.ToScreen(target, cx, cy); // WM_MOUSEWHEEL leva coordenadas de TELA
+            nint wParam = (nint)(((delta & 0xFFFF) << 16) | (int)(HeldFlags() & 0xFFFF));
+            nint lParam = (nint)(((sy & 0xFFFF) << 16) | (sx & 0xFFFF));
+            _win.Post(target, Native.WM_MOUSEWHEEL, wParam, lParam);
             return Count(MouseOutcome.Sent);
         }
     }

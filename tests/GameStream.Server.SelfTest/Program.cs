@@ -1146,6 +1146,12 @@ async Task TestAudioAsync()
         Check(fake.Msgs.Select(m => m.Msg).SequenceEqual(new uint[] { 0x200, 0x201 }), "mouse: mover + botão esquerdo apertado");
         Check(fake.Msgs[1].L == ((300 << 16) | 400) && fake.Msgs[1].W == 1, "mouse: coordenadas de cliente (400,300) e MK_LBUTTON");
         Check(mi.Handle("down", "left", 0.5, 0.5) == MouseOutcome.Ignored, "mouse: repetição de apertar é ignorada");
+        int beforeScroll = fake.Msgs.Count;
+        Check(mi.Scroll("up", null, null) == MouseOutcome.Sent && fake.Msgs[^1].Msg == 0x20A, "mouse: rolagem para cima vira WM_MOUSEWHEEL no último ponto");
+        Check(((fake.Msgs[^1].W >> 16) & 0xFFFF) == 120 && fake.Msgs[^1].L == (((300 + 500) << 16) | (400 + 1000)), "mouse: roda +120 e coordenadas de TELA");
+        Check(mi.Scroll("down", 0.5, 0.5) == MouseOutcome.Sent && ((fake.Msgs[^1].W >> 16) & 0xFFFF) == 0xFF88, "mouse: rolagem para baixo = -120");
+        Check(mi.Scroll("sideways", null, null) == MouseOutcome.Rejected && mi.Scroll("up", 0.02, 0.02) == MouseOutcome.Ignored, "mouse: direção inválida recusada; rolagem na caixa de exclusão ignorada");
+        Check(fake.Msgs.Count == beforeScroll + 2, "mouse: só as duas rolagens válidas foram enviadas");
         clock += 20;
         Check(mi.Handle("move", "left", 0.6, 0.5) == MouseOutcome.Sent && fake.Msgs[^1].Msg == 0x200 && fake.Msgs[^1].W == 1, "mouse: arrastar manda movimento com o botão apertado");
         clock += 2;
@@ -1252,6 +1258,10 @@ async Task TestWebEngineAsync()
     Check(wm.Handle("down", "left", 0.5, 0.5) == MouseOutcome.Sent && msent.Any(x => (string)x.P["type"]! == "mousePressed" && (double)x.P["x"]! == 640 && (double)x.P["y"]! == 360), "web: toque no centro vira (640,360)");
     wm.ReleaseAll();
     Check(msent.Last().M == "Input.dispatchMouseEvent" && (string)msent.Last().P["type"]! == "mouseReleased", "web: ReleaseAll solta o botão");
+    msent.Clear();
+    Check(wm.Scroll("down", null, null) == MouseOutcome.Sent && (string)msent[0].P["type"]! == "mouseWheel" && (double)msent[0].P["deltaY"]! == 100 && (double)msent[0].P["x"]! == 640, "web: rolagem para baixo = mouseWheel deltaY +100 no último ponto");
+    Check(wm.Scroll("up", 0.25, 0.5) == MouseOutcome.Sent && (double)msent[1].P["deltaY"]! == -100 && (double)msent[1].P["x"]! == 320, "web: rolagem para cima em ponto dado");
+    Check(wm.Scroll("x", null, null) == MouseOutcome.Rejected, "web: direção inválida recusada");
     var wm2 = new WebMouse((m, p) => msent.Add((m, p)), 1280, 720, () => (1000, 1000, FitMode.Fit), null, () => clock += 20);
     Check(wm2.Handle("down", "left", 0.5, 0.01) == MouseOutcome.Ignored && wm2.TakeStats().Outside == 1, "web: faixa preta do Fit é descartada");
 
@@ -1299,6 +1309,17 @@ async Task TestWebEngineAsync()
         await Task.Delay(300);
         var log = await host.EvaluateAsync("log.join('|')") ?? "";
         await host.EvaluateAsync("log.length=0;held.length=0;");
+
+        // rolagem de verdade na página
+        await host.EvaluateAsync("document.body.style.height='3000px';window.__wheel=0;addEventListener('wheel',e=>{window.__wheel+=e.deltaY},{passive:true});");
+        m.Handle("move", "left", 0.5, 0.5);
+        m.Scroll("down", null, null); m.Scroll("down", null, null);
+        await Task.Delay(400);
+        var scrolled = await host.EvaluateAsync("window.__wheel+':'+Math.round(window.scrollY)");
+        Check(scrolled is not null && scrolled.StartsWith("200:") && scrolled != "200:0", "web: roda do mouse chega à página e rola (" + scrolled + ")");
+        m.Scroll("up", null, null); m.Scroll("up", null, null);
+        await Task.Delay(300);
+        Check(await host.EvaluateAsync("Math.round(window.scrollY)") == "0", "web: rolagem para cima volta ao topo");
 
         // <select>: a lista nativa não aparece sem janela; o servidor a substitui por uma lista dentro da página.
         m.Handle("click", "left", 410.0 / 640, 30.0 / 360);
@@ -1592,5 +1613,6 @@ internal sealed class FakeMessenger : IWindowMessenger
     public (int W, int H) ClientSize(IntPtr hwnd) => Size;
     public (IntPtr Child, int X, int Y) ChildAt(IntPtr hwnd, int x, int y) => ((IntPtr)2, x, y);
     public uint OwnerPid(IntPtr hwnd) => hwnd == (IntPtr)2 && ChildPid is { } c ? c : Pid;
+    public (int X, int Y) ToScreen(IntPtr hwnd, int x, int y) => (x + 1000, y + 500);
     public void Post(IntPtr hwnd, uint msg, nint wParam, nint lParam) => Msgs.Add((hwnd, msg, wParam, lParam));
 }

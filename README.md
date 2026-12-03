@@ -451,3 +451,7 @@ Não precisa de `exe` (o Chrome/Edge é procurado nos caminhos padrão; `exe` po
 - Listas `<select>` (ex.: escolher servidor) não aparecem num Chrome sem janela; o servidor as troca por uma lista desenhada dentro da página, que aceita o toque do celular.
 - O log mostra o que a página tem sob os primeiros 40 toques (`Toque em (x,y) da página caiu em: ...`), para achar botões que não respondem.
 - O modo automático de qualidade para de subir para "pesado" depois de 3 subidas que falharam na sessão (cada troca reinicia o ffmpeg e congela a imagem). Para fixar: `"qualityMode": "medio"` no `game.json`.
+
+### Rolagem (roda do mouse)
+
+`{"t":"mouse","a":"scroll","d":"up"|"down"}` gira a roda um clique, no último ponto do cursor (ou em `x`,`y` 0..1 se vierem). No modo web vira `Input.dispatchMouseEvent mouseWheel`; no modo janela, `WM_MOUSEWHEEL` postado só na janela do jogo. O `hello` anuncia `mouse.scroll: true`. Detalhes para o app em `docs/prompt-cliente-mouse.md`.

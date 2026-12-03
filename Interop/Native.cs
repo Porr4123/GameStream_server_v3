@@ -209,6 +209,7 @@ internal static class Native
 
     // ---------------- Mouse por mensagens (sem mover o mouse de verdade) ----------------
     public const uint WM_MOUSEMOVE = 0x0200;
+    public const uint WM_MOUSEWHEEL = 0x020A;
     public const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205;
     public const int CWP_SKIPINVISIBLE = 0x0001;

@@ -223,6 +223,7 @@ public sealed class StreamSession
                     enabled = _profile.Mouse,
                     exclude = _profile.MouseExclude.Select(b => new { x = b.X, y = b.Y, w = b.W, h = b.H }).ToArray(),
                     buttonMargin = Math.Clamp(_profile.MouseButtonMargin, 0, 0.2),
+                    scroll = true,
                     holdMs = Math.Clamp(_profile.MouseHoldMs, 100, 2000),
                     doubleTapMs = Math.Clamp(_profile.MouseDoubleTapMs, 100, 1000)
                 }
@@ -738,7 +739,7 @@ public sealed class StreamSession
         }
     }
 
-    private long _pressLogged;
+    private long _pressLogged, _scrollLogged;
 
     /// <summary>Diagnóstico: o que há na página sob o toque (os 40 primeiros), para saber se o clique caiu no botão certo.</summary>
     private void DescribePressedElement(GameStream.Server.Web.WebGameHost host, double px, double py)
@@ -966,6 +967,16 @@ public sealed class StreamSession
                     var mouse = _mouse; // null: perfil sem mouse ou o jogo ainda não abriu
                     Interlocked.Increment(ref _mouseRecv);
                     if (mouse is null || !_profile.Mouse) break;
+                    if (string.Equals(Str(obj["a"]), "scroll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Roda do mouse: {"t":"mouse","a":"scroll","d":"up"|"down"} (x,y opcionais, 0..1 do quadro).
+                        double? sx = TryNumber(obj["x"], out double vx) ? vx : null, sy = TryNumber(obj["y"], out double vy) ? vy : null;
+                        var sres = mouse.Scroll(Str(obj["d"]), sx.HasValue && sy.HasValue ? sx : null, sx.HasValue && sy.HasValue ? sy : null);
+                        if (sres == MouseOutcome.Rejected) _client.CountBad();
+                        if (Interlocked.Increment(ref _scrollLogged) <= 10)
+                            _log.LogInformation("Rolagem {Dir}: {Res}", Str(obj["d"]), sres);
+                        break;
+                    }
                     if (!TryNumber(obj["x"], out double mx) || !TryNumber(obj["y"], out double my))
                     {
                         _client.CountBad();

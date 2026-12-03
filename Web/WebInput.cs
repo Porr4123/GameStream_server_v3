@@ -180,6 +180,32 @@ public sealed class WebMouse : IMouseHandler
         }
     }
 
+    public MouseOutcome Scroll(string? direction, double? x, double? y)
+    {
+        double dy = (direction ?? "").ToLowerInvariant() switch { "up" => -100, "down" => 100, _ => 0 };
+        if (dy == 0) return Count(MouseOutcome.Rejected);
+        lock (_lock)
+        {
+            double px = _lastX, py = _lastY;
+            if (x is { } nx && y is { } ny)
+            {
+                var (cw, ch, fit) = _canvas();
+                var mapped = StreamGeometry.MapToGame(cw, ch, _vw, _vh, fit, nx, ny);
+                if (mapped is null) { _outside++; return MouseOutcome.Ignored; }
+                px = Math.Clamp(mapped.Value.X * _vw, 0, _vw - 1);
+                py = Math.Clamp(mapped.Value.Y * _vh, 0, _vh - 1);
+            }
+            else if (!_hasPoint) { px = _vw / 2.0; py = _vh / 2.0; } // nunca moveu: centro da página
+            _lastX = px; _lastY = py; _hasPoint = true;
+            _send("Input.dispatchMouseEvent", new JsonObject
+            {
+                ["type"] = "mouseWheel", ["x"] = Math.Round(px, 1), ["y"] = Math.Round(py, 1),
+                ["deltaX"] = 0, ["deltaY"] = dy, ["buttons"] = Buttons()
+            });
+            return Count(MouseOutcome.Sent);
+        }
+    }
+
     public void ReleaseAll()
     {
         lock (_lock)
@@ -206,9 +232,11 @@ public sealed class WebMouse : IMouseHandler
         Dispatch("mouseReleased", _lastX, _lastY, right ? "right" : "left", Buttons());
     }
 
+    private bool _hasPoint;
+
     private void Dispatch(string type, double x, double y, string? button, int buttons)
     {
-        _lastX = x; _lastY = y;
+        _lastX = x; _lastY = y; _hasPoint = true;
         var p = new JsonObject { ["type"] = type, ["x"] = Math.Round(x, 1), ["y"] = Math.Round(y, 1), ["buttons"] = buttons };
         if (button is not null) { p["button"] = button; p["clickCount"] = 1; }
         else p["button"] = _leftDown ? "left" : _rightDown ? "right" : "none"; // como o Puppeteer: movimento com botão apertado diz qual

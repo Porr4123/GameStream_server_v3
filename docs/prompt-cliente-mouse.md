@@ -36,6 +36,21 @@ Decida a exclusão **no ACTION_DOWN**: o dedo que começou num botão é do bot�
 - Mande `up` sempre que um `down` foi enviado, inclusive em `ACTION_CANCEL`, quando o app vai para segundo plano (`OnPause`) ou a conexão cai. Nenhum botão do mouse pode ficar preso.
 - Reuse o mesmo canal de envio das teclas (`StreamClient`, fila `_outbox`): adicione `SendMouse(string action, string button, double x, double y)`.
 
+## Botões de rolagem (roda do mouse) — camada 2
+
+Dois botões extras na camada de botões: **Rolar para cima** e **Rolar para baixo**. Eles NÃO mandam tecla; mandam:
+
+```json
+{"t":"mouse","a":"scroll","d":"up"}
+{"t":"mouse","a":"scroll","d":"down"}
+```
+
+- `d`: `up` ou `down`. Cada mensagem gira a roda UM "clique". `x` e `y` são opcionais (0 a 1, mesma regra do quadro); sem eles o servidor rola no último ponto onde o cursor esteve (ou no centro da página se ainda não houve nenhum).
+- Segurar o botão repete: mande uma mensagem a cada ~80 ms enquanto o dedo estiver sobre ele (pare no `ACTION_UP`/`CANCEL`, em `OnPause` e se a conexão cair). Não há estado a soltar.
+- Só mostre os botões se o `hello` trouxer `"mouse": { "enabled": true, "scroll": true }` (servidor antigo não tem `scroll`: esconda os botões).
+- Como qualquer botão, eles entram nas caixas de exclusão: um toque sobre eles não gera mouse na camada 1.
+- Posição no layout: no editor de botões, um tipo novo de botão ("Rolagem ↑" / "Rolagem ↓"), em vez de uma tecla. Salve no perfil do cliente como `{ "kind": "scroll", "dir": "up|down" }` (o formato do perfil é decisão do cliente).
+
 ## Configuração vinda do servidor (no `hello`)
 
 O JSON do `hello` ganhou:
@@ -46,7 +61,8 @@ O JSON do `hello` ganhou:
   "exclude": [ {"x":0.0,"y":0.7,"w":0.3,"h":0.3} ],
   "buttonMargin": 0.02,
   "holdMs": 350,
-  "doubleTapMs": 300
+  "doubleTapMs": 300,
+  "scroll": true
 }
 ```
 
